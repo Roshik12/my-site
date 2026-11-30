@@ -3,8 +3,8 @@
    MediaPipe loads only when you first use it. */
 (function () {
   const CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/';
-  const COLORS = ['#00f3ff', '#ff00e6', '#39ff14', '#fff01f', '#ff5e00', '#bc13fe'], ERASE_R = 44;
-  let color = COLORS[0], size = 7, mode = 'DRAW';
+  const COLORS = ['#00f3ff', '#ff00e6', '#39ff14', '#fff01f', '#ff5e00', '#bc13fe', '#e2e8f0'], ERASE_R = 44;
+  let color = COLORS[0], smokeColor = '#e2e8f0', size = 7, mode = 'DRAW', glow = .25, sw = [];
   let hands, face, vid, cv, cx, ink, ix, track, raf, ui, st, on = false, busy = false, tf = 0;
   let frames = 0, last = null, cur = null, buf = [], hand = null, mouth = null, charge = 0, smoke = [];
   const libs = {};
@@ -64,32 +64,56 @@
     mouth = { x: (u.x + d.x) / 2 * W, y: (u.y + d.y) / 2 * H, open: Math.hypot((d.x - u.x) * W, (d.y - u.y) * H) / fh };
   }
 
+  // glass vase with water, brass stem, clay bowl and glowing coals (drawn at (x,y) = bottom centre)
+  function vase(x, y, u, t, inh) {
+    cx.save(); cx.translate(x, y); cx.scale(u, u);
+    cx.beginPath(); cx.moveTo(-16, -92); cx.bezierCurveTo(-24, -62, -52, -42, -46, -8); cx.quadraticCurveTo(-42, 6, 0, 6); cx.quadraticCurveTo(42, 6, 46, -8); cx.bezierCurveTo(52, -42, 24, -62, 16, -92); cx.closePath();
+    cx.fillStyle = 'rgba(15,23,42,.55)'; cx.fill();
+    cx.save(); cx.clip(); cx.fillStyle = 'rgba(226,232,240,.4)'; cx.fillRect(-54, -42 + Math.sin(t * (inh ? 14 : 2.5)) * 2.5, 108, 60); cx.restore();
+    cx.strokeStyle = 'rgba(255,255,255,.4)'; cx.lineWidth = 1.6; cx.stroke();
+    cx.fillStyle = '#d97706'; cx.fillRect(-16, -106, 32, 16); cx.fillRect(-5, -190, 10, 86);
+    cx.beginPath(); cx.ellipse(0, -190, 28, 6, 0, 0, 7); cx.fill();
+    cx.beginPath(); cx.moveTo(-16, -212); cx.lineTo(-9, -190); cx.lineTo(9, -190); cx.lineTo(16, -212); cx.closePath(); cx.fillStyle = '#6b2f15'; cx.fill();
+    cx.fillStyle = `rgb(${145 + glow * 110 | 0},${45 + glow * 105 | 0},25)`; cx.shadowColor = '#ff4500'; cx.shadowBlur = 8 + glow * 18;
+    cx.fillRect(-11, -220, 9, 8); cx.fillRect(2, -221, 9, 9);
+    cx.restore();
+  }
+
   function hookah() {
-    const W = cv.width, H = cv.height, near = hand && mouth && Math.hypot(hand.tx - mouth.x, hand.ty - mouth.y) < H * .11;
-    if (near) charge = Math.min(100, charge + 1.4);
-    else if (mouth && mouth.open > .03 && charge > 3) {
-      for (let i = 0; i < 3; i++) smoke.push({ x: mouth.x + (Math.random() - .5) * 14, y: mouth.y, vx: (Math.random() - .5) * 2.4, vy: -1 - Math.random() * 2.2, r: 12 + Math.random() * 14, max: 60 + Math.random() * 50, life: 0, maxLife: 70 + Math.random() * 60 });
-      charge -= 1.6;
-    } else charge = Math.max(0, charge - .05);
-    const c = rgb(color);
+    const W = cv.width, H = cv.height, u = H / 900, t = performance.now() * .001;
+    const bx = W * .86, by = H * .95, px = bx - 18 * u, py = by - 98 * u; // vase position and hose port
+    const near = hand && mouth && Math.hypot(hand.tx - mouth.x, hand.ty - mouth.y) < H * .11;
+    if (near) { charge = Math.min(100, charge + 1.4); glow = Math.min(1, glow + .1); }
+    else {
+      glow = Math.max(.25, glow - .03);
+      if (mouth && mouth.open > .03 && charge > 3) {
+        for (let i = 0; i < 3; i++) smoke.push({ x: mouth.x + (Math.random() - .5) * 14, y: mouth.y, vx: (Math.random() - .5) * 2.4, vy: -1 - Math.random() * 2.2, r: 12 + Math.random() * 14, max: 60 + Math.random() * 50, life: 0, maxLife: 70 + Math.random() * 60 });
+        charge -= 1.6;
+      } else charge = Math.max(0, charge - .05);
+    }
+    if (Math.random() < (near ? .35 : .06)) smoke.push({ x: bx + (Math.random() - .5) * 8 * u, y: by - 224 * u, vx: (Math.random() - .5) * .4, vy: -.9 - Math.random() * .6, r: 6, max: 26, life: 0, maxLife: 55, k: .4 }); // wisp off the coals
+    vase(bx, by, u, t, near);
+    cx.save(); cx.lineCap = 'round';
+    const gr = H * .07, ex = hand ? hand.gx - Math.cos(hand.ang) * gr : bx - 70 * u, ey = hand ? hand.gy - Math.sin(hand.ang) * gr : by - 30 * u;
+    cx.beginPath(); cx.moveTo(px, py); cx.quadraticCurveTo((px + ex) / 2, Math.max(py, ey) + H * .12, ex, ey); // hose sags between vase and pipe
+    cx.strokeStyle = '#1e1b2e'; cx.lineWidth = Math.max(4, 12 * u * 1.6); cx.stroke();
+    cx.strokeStyle = smokeColor; cx.globalAlpha = .4; cx.lineWidth = Math.max(2, 4 * u * 1.6); cx.setLineDash([9, 8]); cx.stroke(); cx.restore();
+    if (hand) {
+      cx.save(); cx.translate(hand.gx, hand.gy); cx.rotate(hand.ang); cx.lineWidth = 2;
+      cx.fillStyle = '#7e22ce'; cx.strokeStyle = '#fbbf24'; cx.fillRect(-gr, -H * .014, gr + hand.L * .3, H * .028); cx.strokeRect(-gr, -H * .014, gr + hand.L * .3, H * .028);
+      cx.fillStyle = '#d6b36a'; cx.fillRect(hand.L * .3, -H * .008, hand.L * .55, H * .016);
+      cx.fillStyle = near ? smokeColor : '#f8fafc'; if (near) { cx.shadowColor = smokeColor; cx.shadowBlur = 16; }
+      cx.fillRect(hand.L * .85, -H * .01, hand.L * .15, H * .02); cx.restore();
+    }
+    const c = rgb(smokeColor);
     smoke = smoke.filter(p => ++p.life < p.maxLife);
     smoke.forEach(p => {
       p.vx *= .985; p.vy = p.vy * .985 - .02; p.x += p.vx; p.y += p.vy;
-      const k = p.life / p.maxLife, r = p.r + (p.max - p.r) * Math.pow(k, .65), a = .42 * Math.min(1, k * 5) * (1 - Math.pow(k, 1.5));
+      const k = p.life / p.maxLife, r = (p.r + (p.max - p.r) * Math.pow(k, .65)) * (p.k ? u * 1.4 : 1), a = (p.k || 1) * .42 * Math.min(1, k * 5) * (1 - Math.pow(k, 1.5));
       const g = cx.createRadialGradient(p.x, p.y, r * .1, p.x, p.y, r);
       g.addColorStop(0, `rgba(${c},${a})`); g.addColorStop(1, `rgba(${c},0)`);
       cx.fillStyle = g; cx.beginPath(); cx.arc(p.x, p.y, r, 0, 7); cx.fill();
     });
-    if (!hand) return;
-    const gr = H * .07, bx = hand.gx - Math.cos(hand.ang) * gr, by = hand.gy - Math.sin(hand.ang) * gr;
-    cx.save(); cx.lineCap = 'round'; // hose sagging to the bottom corner
-    cx.beginPath(); cx.moveTo(bx, by); cx.quadraticCurveTo((bx + W * .88) / 2, H * 1.05, W * .88, H);
-    cx.strokeStyle = '#1e1b2e'; cx.lineWidth = 12; cx.stroke(); cx.strokeStyle = color; cx.globalAlpha = .5; cx.lineWidth = 4; cx.setLineDash([9, 8]); cx.stroke(); cx.restore();
-    cx.save(); cx.translate(hand.gx, hand.gy); cx.rotate(hand.ang); cx.lineWidth = 2;
-    cx.fillStyle = '#7e22ce'; cx.strokeStyle = '#fbbf24'; cx.fillRect(-gr, -H * .014, gr + hand.L * .3, H * .028); cx.strokeRect(-gr, -H * .014, gr + hand.L * .3, H * .028);
-    cx.fillStyle = '#d6b36a'; cx.fillRect(hand.L * .3, -H * .008, hand.L * .55, H * .016);
-    cx.fillStyle = near ? color : '#f8fafc'; if (near) { cx.shadowColor = color; cx.shadowBlur = 16; }
-    cx.fillRect(hand.L * .85, -H * .01, hand.L * .15, H * .02); cx.restore();
   }
 
   function say(h) { if (st) st.textContent = (h ? 'Hand ✓' + (mode === 'HOOKAH' ? ' · puff ' + Math.round(charge) + '%' : '') : 'Show your hand to the camera') + ' · AI ' + frames; }
@@ -117,7 +141,7 @@
   }
 
   const fire = v => window.dispatchEvent(new CustomEvent('callfx', { detail: v }));
-  function hl() { if (ui) ui.querySelectorAll('[data-mode]').forEach(b => { b.style.background = b.dataset.mode === (on ? mode : 'OFF') ? 'rgba(255,255,255,.38)' : 'rgba(255,255,255,.1)'; }); }
+  function hl() { sw.forEach(b => { b.style.borderColor = b.dataset.c === (mode === 'HOOKAH' ? smokeColor : color) ? '#fff' : '#fff3'; }); if (ui) ui.querySelectorAll('[data-mode]').forEach(b => { b.style.background = b.dataset.mode === (on ? mode : 'OFF') ? 'rgba(255,255,255,.38)' : 'rgba(255,255,255,.1)'; }); }
 
   const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(msg)), ms))]);
 
@@ -148,7 +172,7 @@
     ui.style.display = 'none';
     document.addEventListener('securitypolicyviolation', e => { if (st && /jsdelivr|eval|blob|wasm/i.test(e.blockedURI + e.violatedDirective + e.sourceFile)) st.textContent = 'Blocked by site policy: ' + e.violatedDirective + ' <- ' + (e.blockedURI || 'eval'); });
     const mk = (t, fn, extra) => { const b = document.createElement('button'); b.textContent = t; b.onclick = fn; b.style.cssText = 'border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.1);color:#fff;border-radius:10px;padding:5px 9px;font:inherit;cursor:pointer'; Object.assign(b.dataset, extra || {}); return b; };
-    const sw = COLORS.map(c => { const b = document.createElement('button'); b.setAttribute('aria-label', 'Color ' + c); b.style.cssText = `width:22px;height:22px;padding:0;border-radius:50%;cursor:pointer;background:${c};border:2px solid ${c === color ? '#fff' : '#fff3'}`; b.onclick = () => { color = c; sw.forEach(x => x.style.borderColor = x === b ? '#fff' : '#fff3'); }; return b; });
+    sw = COLORS.map(c => { const b = document.createElement('button'); b.setAttribute('aria-label', 'Color ' + c); b.dataset.c = c; b.style.cssText = `width:22px;height:22px;padding:0;border-radius:50%;cursor:pointer;background:${c};border:2px solid #fff3`; b.onclick = () => { if (mode === 'HOOKAH') smokeColor = c; else color = c; hl(); }; return b; });
     const rg = document.createElement('input'); rg.type = 'range'; rg.min = 2; rg.max = 24; rg.value = size; rg.style.width = '70px'; rg.setAttribute('aria-label', 'Brush size'); rg.oninput = () => { size = +rg.value; };
     st = document.createElement('span'); st.style.opacity = '.8';
     ui.append(mk('Off', () => pick('OFF'), { mode: 'OFF' }), mk('✏️ Neon draw', () => pick('DRAW'), { mode: 'DRAW' }), mk('💨 Hookah', () => pick('HOOKAH'), { mode: 'HOOKAH' }), ...sw, rg, mk('Clear', () => { ix && ix.clearRect(0, 0, ink.width, ink.height); smoke = []; }), st);
