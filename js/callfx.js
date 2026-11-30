@@ -14,6 +14,9 @@
     s.onload = ok; s.onerror = () => { delete libs[name]; no(new Error('Could not load ' + name)); };
     document.head.appendChild(s);
   }));
+  // Safari freezes video/canvas elements that aren't in the page, so keep them in the DOM but invisible
+  const park = el => { el.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none;z-index:-1'; document.body.appendChild(el); return el; };
+  let lt = -1, lts = 0;
   const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).join(',');
 
   // index up = draw, open palm = erase, anything else = pause
@@ -95,6 +98,8 @@
     if (!on) return;
     try {
       cx.drawImage(vid, 0, 0, cv.width, cv.height);
+      if (vid.currentTime !== lt) { lt = vid.currentTime; lts = performance.now(); }
+      else if (performance.now() - lts > 2500 && st) st.textContent = 'Camera feed stalled - try Chrome';
       if (mode === 'DRAW') {
         cx.drawImage(ink, 0, 0);
         if (cur) { cx.beginPath(); cx.arc(cur.x, cur.y, cur.g === 'ERASE' ? ERASE_R : size + 4, 0, 7); cx.strokeStyle = cur.g === 'ERASE' ? '#fb7185' : cur.g === 'DRAW' ? color : '#fbbf24'; cx.lineWidth = 2; cx.stroke(); }
@@ -166,9 +171,10 @@
       hands = h;
     }
     if (m === 'HOOKAH') { if (st) st.textContent = 'Loading face tracking…'; await ensureFace(); }
-    vid = document.createElement('video'); vid.muted = true; vid.playsInline = true;
-    vid.srcObject = new MediaStream([cam]); await vid.play();
-    cv = document.createElement('canvas'); cv.width = vid.videoWidth || 1280; cv.height = vid.videoHeight || 720;
+    vid = document.createElement('video'); vid.muted = true; vid.playsInline = true; vid.autoplay = true; vid.setAttribute('playsinline', '');
+    park(vid); vid.srcObject = new MediaStream([cam]); await vid.play();
+    cv = document.createElement('canvas'); cv.width = vid.videoWidth || 1280; cv.height = vid.videoHeight || 720; park(cv);
+    lt = -1; lts = performance.now();
     ink = document.createElement('canvas'); ink.width = cv.width; ink.height = cv.height;
     cx = cv.getContext('2d'); ix = ink.getContext('2d');
     frames = 0;
@@ -189,7 +195,8 @@
     fire(false); hl();
     if (!silent && window.videocall) { const cam = videocall.cameraTrack(); if (cam) videocall.setVideoTrack(cam); }
     if (track) { track.stop(); track = null; }
-    if (vid) { vid.srcObject = null; vid = null; }
+    if (vid) { vid.srcObject = null; vid.remove && vid.remove(); vid = null; }
+    if (cv && cv.remove) cv.remove();
   }
 
   // the sparkle button opens/closes the filter chooser immediately (nothing has to load first)
