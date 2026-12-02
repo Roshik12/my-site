@@ -3,22 +3,9 @@
     ".read": false,
     ".write": false,
     "saves": {
-      "$ip": {
-        ".read": "auth != null",
-        ".write": "auth != null && $ip.matches(/^[A-Za-z0-9_:-]{3,60}$/)",
-        ".validate": "newData.hasChildren(['text', 'timestamp'])",
-        "text": {
-          ".validate": "newData.isString() && newData.val().length <= 100000"
-        },
-        "timestamp": {
-          ".validate": "newData.isNumber()"
-        },
-        "by": {
-          ".validate": "newData.isString() && newData.val().length <= 40"
-        },
-        "$other": {
-          ".validate": false
-        }
+      "$k": {
+        ".read": "auth != null && (auth.token.net === $k || ('c_' + auth.token.code) === $k)",
+        ".write": false
       }
     },
     "files": {
@@ -71,8 +58,8 @@
     },
     "groupcalls": {
       "$room": {
-        ".read": "auth != null && ($room.matches(/^(ip|code)~.+$/) || root.child('groups').child($room).child('members').child(auth.uid).exists())",
-        ".write": "auth != null && ($room.matches(/^(ip|code)~.+$/) || root.child('groups').child($room).child('members').child(auth.uid).exists())"
+        ".read": "auth != null && (root.child('groups').child($room).child('members').child(auth.uid).exists() || $room.matches(/^code~.+$/) || $room === 'ip~' + auth.token.net)",
+        ".write": "auth != null && (root.child('groups').child($room).child('members').child(auth.uid).exists() || $room.matches(/^code~.+$/) || $room === 'ip~' + auth.token.net)"
       }
     },
     "groups": {
