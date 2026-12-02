@@ -6,6 +6,7 @@
   const COLORS = ['#00f3ff', '#ff00e6', '#39ff14', '#fff01f', '#ff5e00', '#bc13fe', '#e2e8f0'], ERASE_R = 44;
   let color = COLORS[0], smokeColor = '#e2e8f0', size = 7, mode = 'DRAW', glow = .25, sw = [];
   let hands, face, vid, cv, cx, ink, ix, track, raf, ui, st, on = false, busy = false, tf = 0;
+  const hv = { x: 0, y: 0 }; let hprev = null;
   let frames = 0, last = null, cur = null, buf = [], hand = null, mouth = null, charge = 0, smoke = [];
   const libs = {};
 
@@ -31,10 +32,13 @@
   function onHand(r) {
     frames++;
     const l = r.multiHandLandmarks && r.multiHandLandmarks[0];
-    if (!l) { last = cur = hand = null; buf = []; return say(false); }
+    if (!l) { last = cur = hand = hprev = null; hv.x = hv.y = 0; buf = []; return say(false); }
     const W = cv.width, H = cv.height;
     const gx = (l[5].x * .45 + l[9].x * .35 + l[2].x * .2) * W, gy = (l[5].y * .45 + l[9].y * .35 + l[2].y * .2) * H;
     const ang = Math.atan2(gy - l[0].y * H, gx - l[0].x * W), L = H * .16;
+    const now = performance.now();
+    if (hprev) { const dt = Math.max(.016, (now - hprev.t) / 1000); hv.x += ((gx - hprev.x) / dt - hv.x) * .5; hv.y += ((gy - hprev.y) / dt - hv.y) * .5; }
+    hprev = { x: gx, y: gy, t: now };
     hand = { gx, gy, ang, L, tx: gx + Math.cos(ang) * L, ty: gy + Math.sin(ang) * L };
     say(true);
     if (mode !== 'DRAW') return;
@@ -64,6 +68,19 @@
     mouth = { x: (u.x + d.x) / 2 * W, y: (u.y + d.y) / 2 * H, open: Math.hypot((d.x - u.x) * W, (d.y - u.y) * H) / fh };
   }
 
+  const sprites = {};
+  function puffSprite(hex) {
+    if (sprites[hex]) return sprites[hex];
+    const S = 96, c = document.createElement('canvas'); c.width = c.height = S;
+    const g = c.getContext('2d'), col = rgb(hex);
+    for (let i = 0; i < 14; i++) { // overlapping soft blobs = a wispy cloud
+      const a = Math.random() * 6.28, d = Math.random() * S * .22, x = S / 2 + Math.cos(a) * d, y = S / 2 + Math.sin(a) * d, r = S * (.14 + Math.random() * .2);
+      const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, `rgba(${col},.22)`); gr.addColorStop(1, `rgba(${col},0)`);
+      g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+    }
+    return sprites[hex] = c;
+  }
+
   // glass vase with water, brass stem, clay bowl and glowing coals (drawn at (x,y) = bottom centre)
   function vase(x, y, u, t, inh) {
     cx.save(); cx.translate(x, y); cx.scale(u, u);
@@ -87,7 +104,8 @@
     else {
       glow = Math.max(.25, glow - .03);
       if (mouth && mouth.open > .03 && charge > 3) {
-        for (let i = 0; i < 3; i++) smoke.push({ x: mouth.x + (Math.random() - .5) * 14, y: mouth.y, vx: (Math.random() - .5) * 2.4, vy: -1 - Math.random() * 2.2, r: 12 + Math.random() * 14, max: 60 + Math.random() * 50, life: 0, maxLife: 70 + Math.random() * 60 });
+        for (let i = 0; i < 4; i++) smoke.push({ x: mouth.x + (Math.random() - .5) * 10, y: mouth.y + (Math.random() - .5) * 6, vx: (Math.random() - .5) * 2.2 + hv.x / 400, vy: -.6 - Math.random() * 1.6, r: 10 + Math.random() * 10, max: 70 + Math.random() * 60, life: 0, maxLife: 90 + Math.random() * 80, ph: Math.random() * 6.28, spin: (Math.random() - .5) * .03, rot: Math.random() * 6.28 });
+        if (smoke.length > 240) smoke.splice(0, smoke.length - 240);
         charge -= 1.6;
       } else charge = Math.max(0, charge - .05);
     }
@@ -105,14 +123,26 @@
       cx.fillStyle = near ? smokeColor : '#f8fafc'; if (near) { cx.shadowColor = smokeColor; cx.shadowBlur = 16; }
       cx.fillRect(hand.L * .85, -H * .01, hand.L * .15, H * .02); cx.restore();
     }
-    const c = rgb(smokeColor);
+    hv.x *= .97; hv.y *= .97;
+    const spr = puffSprite(smokeColor), R = H * .22, sp = Math.hypot(hv.x, hv.y);
     smoke = smoke.filter(p => ++p.life < p.maxLife);
     smoke.forEach(p => {
-      p.vx *= .985; p.vy = p.vy * .985 - .02; p.x += p.vx; p.y += p.vy;
-      const k = p.life / p.maxLife, r = (p.r + (p.max - p.r) * Math.pow(k, .65)) * (p.k ? u * 1.4 : 1), a = (p.k || 1) * .42 * Math.min(1, k * 5) * (1 - Math.pow(k, 1.5));
-      const g = cx.createRadialGradient(p.x, p.y, r * .1, p.x, p.y, r);
-      g.addColorStop(0, `rgba(${c},${a})`); g.addColorStop(1, `rgba(${c},0)`);
-      cx.fillStyle = g; cx.beginPath(); cx.arc(p.x, p.y, r, 0, 7); cx.fill();
+      const k = p.life / p.maxLife, ph = p.ph || 0;
+      p.vx += Math.sin(p.y * .012 + t * 1.7 + ph) * .06 + (Math.random() - .5) * .03; // turbulence
+      p.vy += Math.cos(p.x * .012 - t * 1.3 + ph) * .03 - .025;                       // buoyancy: smoke rises
+      if (hand) { // a moving hand drags the air along and swirls it around the hand
+        const dx = p.x - hand.gx, dy = p.y - hand.gy, d = Math.hypot(dx, dy) || 1;
+        if (d < R && sp > 5) {
+          const f = (1 - d / R) ** 2, nx = -hv.y / sp, ny = hv.x / sp, side = (dx * nx + dy * ny) > 0 ? 1 : -1;
+          p.vx += hv.x / 60 * .35 * f + nx * side * sp / 60 * .08 * f;
+          p.vy += hv.y / 60 * .35 * f + ny * side * sp / 60 * .08 * f;
+        }
+      }
+      p.vx *= .985; p.vy *= .985;                                                     // air drag
+      p.x += p.vx; p.y += p.vy; p.rot = (p.rot || 0) + (p.spin || .01);
+      const r = (p.r + (p.max - p.r) * Math.pow(k, .6)) * (p.k ? u * 1.4 : 1);        // puffs expand as they thin out
+      const a = (p.k || 1) * .5 * Math.min(1, k * 6) * (1 - k) * (1 - k);
+      cx.save(); cx.globalAlpha = a; cx.translate(p.x, p.y); cx.rotate(p.rot); cx.drawImage(spr, -r, -r, r * 2, r * 2); cx.restore();
     });
   }
 
