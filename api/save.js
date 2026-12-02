@@ -1,10 +1,11 @@
 /* POST /api/save  { scope: 'net'|'code', text, by }  + Authorization: Bearer <Firebase ID token>
    The only way to change a note. Empty text deletes it. The server sets the timestamp. */
-const { app, sameOrigin, limit } = require('./_lib');
+const { app, sameOrigin, limit, configProblem } = require('./_lib');
 
 module.exports = async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST' || !sameOrigin(req)) return res.status(403).json({ error: 'forbidden' });
+  const cp = configProblem(); if (cp) return res.status(500).json({ error: cp });
   const h = req.headers.authorization || '';
   let claims;
   try { claims = await app().auth().verifyIdToken(h.startsWith('Bearer ') ? h.slice(7) : ''); }

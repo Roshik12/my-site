@@ -109,7 +109,7 @@
       }
       let cid = ''; try { cid = localStorage.getItem('qs_client_id') || ''; } catch (_) {}
       const r = await fetch('/api/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ captcha, code: code || '', cid }) });
-      if (!r.ok) { const e = new Error('session ' + r.status); e.code = 'session/' + r.status; throw e; }
+      if (!r.ok) { const e = new Error('session ' + r.status); e.code = 'session/' + r.status; try { e.detail = (await r.json()).error; } catch (_) {} throw e; }
       const j = await r.json();
       window.net = j.net;
       return (await firebase.auth().signInWithCustomToken(j.token)).user;
@@ -172,7 +172,7 @@
     async function selfCheck() {
       if (!firebase.auth().currentUser) {
         const code = window.authErr && window.authErr.code;
-        if (String(code).startsWith('session/')) return notice('Sign-in problem:', 'The server could not start a session (' + code + '). Check the Vercel variables FIREBASE_SERVICE_ACCOUNT and RECAPTCHA_SECRET, then reload.');
+        if (String(code).startsWith('session/')) return notice('Sign-in problem:', 'The server could not start a session (' + code + '): ' + (window.authErr.detail || 'unknown reason') + '. Fix it in Vercel, redeploy, then reload.');
         return notice('Sign-in problem:', code === 'auth/operation-not-allowed' ? 'Anonymous sign-in is turned off. Firebase, Authentication, Sign-in method, enable Anonymous, then reload.' : 'Could not sign in (' + (code || 'unknown') + '). Reload, or check Firebase Authentication.');
       }
       const id = '_diag' + Date.now().toString(36), bad = [];

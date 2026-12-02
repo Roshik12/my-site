@@ -1,11 +1,24 @@
 /* Shared helpers for the token system (files starting with "_" are not public endpoints). */
 const admin = require('firebase-admin');
 
+// plain-words reason if the Vercel variable is wrong (shown on the page so you don't have to dig in logs)
+function configProblem() {
+  const v = process.env.FIREBASE_SERVICE_ACCOUNT;
+  if (!v) return 'FIREBASE_SERVICE_ACCOUNT is missing in Vercel (add it, then redeploy)';
+  try {
+    const j = JSON.parse(v);
+    if (!j.private_key || !j.client_email) return 'FIREBASE_SERVICE_ACCOUNT is missing private_key or client_email (paste the whole key file)';
+  } catch (_) { return 'FIREBASE_SERVICE_ACCOUNT is not valid JSON (paste the whole file, without quotes)'; }
+  return '';
+}
+
 function app() {
   if (!admin.apps.length) {
     // secret key lives only in Vercel env vars, never in the repo
+    const key = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
+    key.private_key = String(key.private_key).replace(/\\n/g, '\n'); // fixes keys stored with escaped newlines
     admin.initializeApp({
-      credential: admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)),
+      credential: admin.credential.cert(key),
       databaseURL: process.env.FIREBASE_DATABASE_URL || 'https://share-roshik-com-np-default-rtdb.asia-southeast1.firebasedatabase.app'
     });
   }
@@ -39,4 +52,4 @@ function limit(key, max, ms) {
   return true;
 }
 
-module.exports = { app, netKey, sameOrigin, limit };
+module.exports = { app, netKey, sameOrigin, limit, configProblem };
