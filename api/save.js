@@ -22,5 +22,5 @@ module.exports = async (req, res) => {
     if (text === '') await ref.remove();
     else await ref.set({ text, timestamp: app().database.ServerValue.TIMESTAMP, by: String(by || '').slice(0, 40) });
     res.status(200).json({ ok: true });
-  } catch (e) { console.error('save error', e.message); res.status(500).json({ error: 'server' }); }
+  } catch (e) { console.error('save error', e.message); res.status(500).json({ error: 'server: ' + String(e.message).slice(0, 140) }); }
 };

@@ -229,7 +229,7 @@
     async function saveNote(text) {
       const t = await firebase.auth().currentUser.getIdToken();
       const r = await fetch('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + t }, body: JSON.stringify({ scope: getCode() ? 'code' : 'net', text, by: TAB }) });
-      if (!r.ok) { const e = new Error('Save failed (' + r.status + ')'); e.code = 'save/' + r.status; throw e; }
+      if (!r.ok) { let d = ''; try { d = (await r.json()).error; } catch (_) {} const e = new Error('Save failed (' + r.status + ')' + (d ? ': ' + d : '')); e.code = 'save/' + r.status; throw e; }
     }
 
     function pulse() { const c = $('composer'); c.classList.remove('pulse'); void c.offsetWidth; c.classList.add('pulse'); }
