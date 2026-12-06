@@ -7,7 +7,7 @@
   let color = COLORS[0], smokeColor = '#e2e8f0', size = 7, mode = 'DRAW', glow = .25, sw = [];
   let hands, face, vid, cv, cx, ink, ix, track, raf, ui, st, on = false, busy = false, tf = 0;
   const hv = { x: 0, y: 0 }; let hprev = null;
-  let frames = 0, last = null, cur = null, buf = [], hand = null, mouth = null, charge = 0, smoke = [];
+  let frames = 0, last = null, cur = null, buf = [], hand = null, mouth = null, charge = 0, smoke = [], rings = [], ringMode = false, lastRing = 0;
   const libs = {};
 
   const load = (name, file) => libs[name] || (libs[name] = new Promise((ok, no) => {
@@ -65,7 +65,8 @@
     if (!l) { mouth = null; return; }
     const W = cv.width, H = cv.height, u = l[13], d = l[14];
     const fh = Math.hypot((l[152].x - l[10].x) * W, (l[152].y - l[10].y) * H) || 1;
-    mouth = { x: (u.x + d.x) / 2 * W, y: (u.y + d.y) / 2 * H, open: Math.hypot((d.x - u.x) * W, (d.y - u.y) * H) / fh };
+    const op = Math.hypot((d.x - u.x) * W, (d.y - u.y) * H), wd = Math.hypot((l[291].x - l[61].x) * W, (l[291].y - l[61].y) * H) || 1;
+    mouth = { x: (u.x + d.x) / 2 * W, y: (u.y + d.y) / 2 * H, open: op / fh, aspect: op / wd };
   }
 
   const sprites = {};
@@ -104,9 +105,15 @@
     else {
       glow = Math.max(.25, glow - .03);
       if (mouth && mouth.open > .03 && charge > 3) {
+        if (ringMode || (mouth.aspect > .42 && mouth.open > .045)) { // short, round burst -> vortex ring
+          const now = performance.now();
+          if (now - lastRing > 300) { lastRing = now; rings.push({ x: mouth.x, y: mouth.y, vx: (Math.random() - .5) * .8 + hv.x / 600, vy: -1.7, r: 12, th0: 7, th: 7, life: 0, maxLife: 115, ph: Math.random() * 6.28 }); }
+          charge -= 1.4;
+        } else {
         for (let i = 0; i < 4; i++) smoke.push({ x: mouth.x + (Math.random() - .5) * 10, y: mouth.y + (Math.random() - .5) * 6, vx: (Math.random() - .5) * 2.2 + hv.x / 400, vy: -.6 - Math.random() * 1.6, r: 10 + Math.random() * 10, max: 70 + Math.random() * 60, life: 0, maxLife: 90 + Math.random() * 80, ph: Math.random() * 6.28, spin: (Math.random() - .5) * .03, rot: Math.random() * 6.28 });
         if (smoke.length > 240) smoke.splice(0, smoke.length - 240);
-        charge -= 1.6;
+          charge -= 1.6;
+        }
       } else charge = Math.max(0, charge - .05);
     }
     if (Math.random() < (near ? .35 : .06)) smoke.push({ x: bx + (Math.random() - .5) * 8 * u, y: by - 224 * u, vx: (Math.random() - .5) * .4, vy: -.9 - Math.random() * .6, r: 6, max: 26, life: 0, maxLife: 55, k: .4 }); // wisp off the coals
@@ -129,7 +136,7 @@
     smoke.forEach(p => {
       const k = p.life / p.maxLife, ph = p.ph || 0;
       p.vx += Math.sin(p.y * .012 + t * 1.7 + ph) * .06 + (Math.random() - .5) * .03; // turbulence
-      p.vy += Math.cos(p.x * .012 - t * 1.3 + ph) * .03 - .025;                       // buoyancy: smoke rises
+      p.vy += Math.cos(p.x * .012 - t * 1.3 + ph) * .03 - .03 * (1 - k * .8);         // warm smoke rises, then cools and hangs
       if (hand) { // a moving hand drags the air along and swirls it around the hand
         const dx = p.x - hand.gx, dy = p.y - hand.gy, d = Math.hypot(dx, dy) || 1;
         if (d < R && sp > 5) {
@@ -140,9 +147,28 @@
       }
       p.vx *= .985; p.vy *= .985;                                                     // air drag
       p.x += p.vx; p.y += p.vy; p.rot = (p.rot || 0) + (p.spin || .01);
-      const r = (p.r + (p.max - p.r) * Math.pow(k, .6)) * (p.k ? u * 1.4 : 1);        // puffs expand as they thin out
-      const a = (p.k || 1) * .5 * Math.min(1, k * 6) * (1 - k) * (1 - k);
+      const r = (p.r + (p.max - p.r) * Math.pow(k, .5)) * (p.k ? u * 1.4 : 1);        // fast mixing with room air at first, then slower
+      const a = (p.k || 1) * .6 * Math.min(1, k * 6) * Math.pow(1 - k, 1.4); // dense white near the mouth, lingering droplets
       cx.save(); cx.globalAlpha = a; cx.translate(p.x, p.y); cx.rotate(p.rot); cx.drawImage(spr, -r, -r, r * 2, r * 2); cx.restore();
+    });
+    drawRings(u);
+  }
+
+  function drawRings(u) {
+    const c = rgb(smokeColor), R = cv.height * .22, sp = Math.hypot(hv.x, hv.y);
+    rings = rings.filter(g => ++g.life < g.maxLife);
+    rings.forEach(g => {
+      const k = g.life / g.maxLife;
+      if (hand) {
+        const dx = g.x - hand.gx, dy = g.y - hand.gy, d = Math.hypot(dx, dy) || 1;
+        if (d < R && sp > 5) { const f = (1 - d / R) ** 2; g.vx += hv.x / 60 * .3 * f; g.vy += hv.y / 60 * .3 * f; }
+      }
+      g.vx *= .985; g.vy *= .985;
+      g.x += g.vx + Math.sin(g.life * .06 + g.ph) * .5; g.y += g.vy;
+      g.r += 1.1 * (1 - k * .6); g.th = g.th0 + k * 14;                      // ring grows, slows and thickens as it dissolves
+      if (g.life % 3 === 0) { const a = Math.random() * 6.28; smoke.push({ x: g.x + Math.cos(a) * g.r, y: g.y + Math.sin(a) * g.r * .72, vx: g.vx * .3, vy: g.vy * .3, r: 5, max: 22, life: 0, maxLife: 45, k: .5, ph: Math.random() * 6.28 }); }
+      cx.save(); cx.translate(g.x, g.y); cx.scale(1, .72); cx.beginPath(); cx.arc(0, 0, g.r, 0, 7);
+      cx.strokeStyle = `rgba(${c},${.75 * Math.pow(1 - k, 1.3)})`; cx.lineWidth = g.th * Math.max(.6, u * 1.3); cx.shadowColor = `rgba(${c},.8)`; cx.shadowBlur = 14; cx.stroke(); cx.restore();
     });
   }
 
@@ -205,7 +231,7 @@
     sw = COLORS.map(c => { const b = document.createElement('button'); b.setAttribute('aria-label', 'Color ' + c); b.dataset.c = c; b.style.cssText = `width:22px;height:22px;padding:0;border-radius:50%;cursor:pointer;background:${c};border:2px solid #fff3`; b.onclick = () => { if (mode === 'HOOKAH') smokeColor = c; else color = c; hl(); }; return b; });
     const rg = document.createElement('input'); rg.type = 'range'; rg.min = 2; rg.max = 24; rg.value = size; rg.style.width = '70px'; rg.setAttribute('aria-label', 'Brush size'); rg.oninput = () => { size = +rg.value; };
     st = document.createElement('span'); st.style.opacity = '.8';
-    ui.append(mk('Off', () => pick('OFF'), { mode: 'OFF' }), mk('✏️ Neon draw', () => pick('DRAW'), { mode: 'DRAW' }), mk('💨 Hookah', () => pick('HOOKAH'), { mode: 'HOOKAH' }), ...sw, rg, mk('Clear', () => { ix && ix.clearRect(0, 0, ink.width, ink.height); smoke = []; }), st);
+    ui.append(mk('Off', () => pick('OFF'), { mode: 'OFF' }), mk('✏️ Neon draw', () => pick('DRAW'), { mode: 'DRAW' }), mk('💨 Hookah', () => pick('HOOKAH'), { mode: 'HOOKAH' }), ...sw, rg, mk('⭕ Rings', function () { ringMode = !ringMode; this.style.background = ringMode ? 'rgba(255,255,255,.38)' : 'rgba(255,255,255,.1)'; }), mk('Clear', () => { ix && ix.clearRect(0, 0, ink.width, ink.height); smoke = []; rings = []; }), st);
     document.body.appendChild(ui); hl();
     return ui;
   }
@@ -234,7 +260,7 @@
     frames = 0;
     await withTimeout(hands.send({ image: vid }), 15000, 'Hand tracking did not respond'); // test one frame first
     track = cv.captureStream(30).getVideoTracks()[0]; track.contentHint = 'motion';
-    mode = m; on = true; last = cur = hand = mouth = null; buf = []; charge = 0; smoke = [];
+    mode = m; on = true; last = cur = hand = mouth = null; buf = []; charge = 0; smoke = []; rings = [];
     hl(); say(false);
     cx.drawImage(vid, 0, 0, cv.width, cv.height);
     videocall.setVideoTrack(track);
