@@ -95,25 +95,8 @@
 
   <script>
     firebase.initializeApp(window.FIREBASE_CONFIG);
-    // Token system: the server checks a captcha, then gives this browser a token that can only READ its own note.
-    // Saving goes through /api/save (see saveNote below), so the browser never writes notes directly.
-    window.authReady = new Promise(res => { window.authDone = res; });
-    window.signIn = async (code) => {
-      let captcha = '';
-      const key = window.RECAPTCHA_SITE_KEY;
-      if (key) {
-        try {
-          if (!window.grecaptcha) await new Promise(ok => { const sc = document.createElement('script'); sc.src = 'https://www.google.com/recaptcha/api.js?render=' + key; sc.onload = ok; sc.onerror = ok; document.head.appendChild(sc); });
-          captcha = await new Promise((ok, no) => grecaptcha.ready(() => grecaptcha.execute(key, { action: 'session' }).then(ok, no)));
-        } catch (e) { console.warn('captcha unavailable', e); }
-      }
-      let cid = ''; try { cid = localStorage.getItem('qs_client_id') || ''; } catch (_) {}
-      const r = await fetch('/api/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ captcha, code: code || '', cid }) });
-      if (!r.ok) { const e = new Error('session ' + r.status); e.code = 'session/' + r.status; try { e.detail = (await r.json()).error; } catch (_) {} throw e; }
-      const j = await r.json();
-      window.net = j.net;
-      return (await firebase.auth().signInWithCustomToken(j.token)).user;
-    };
+    // Anonymous sign-in: every read/write is tied to a signed-in session (see database.rules.json)
+    window.authReady = firebase.auth().signInAnonymously().then(c => c.user).catch(e => { console.error('Anonymous sign-in failed', e); window.authErr = e; return null; });
     // Safari sometimes never completes the websocket; long-polling is slower but always connects
     try { if (/safari/i.test(navigator.userAgent) && !/chrome|chromium|crios|fxios|android/i.test(navigator.userAgent)) firebase.database.INTERNAL.forceLongPolling(); } catch (_) {}
     window.db = firebase.database();
@@ -172,7 +155,6 @@
     async function selfCheck() {
       if (!firebase.auth().currentUser) {
         const code = window.authErr && window.authErr.code;
-        if (String(code).startsWith('session/')) return notice('Sign-in problem:', 'The server could not start a session (' + code + '): ' + (window.authErr.detail || 'unknown reason') + '. Fix it in Vercel, redeploy, then reload.');
         return notice('Sign-in problem:', code === 'auth/operation-not-allowed' ? 'Anonymous sign-in is turned off. Firebase, Authentication, Sign-in method, enable Anonymous, then reload.' : 'Could not sign in (' + (code || 'unknown') + '). Reload, or check Firebase Authentication.');
       }
       const id = '_diag' + Date.now().toString(36), bad = [];
@@ -182,17 +164,16 @@
     }
 
     async function init() {
-      const code = getCode();
-      try { await window.signIn(code); } catch (e) { console.error('Session failed', e); window.authErr = e; }
-      window.authDone(firebase.auth().currentUser);
+      await window.authReady;
       if (!firebase.auth().currentUser) setStatus('error', 'Sign-in failed');
+      const code = getCode();
       if (code) {
         userIP = 'c_' + code; $('syncLabel').textContent = 'Synced by code'; $('ipDisplay').textContent = prettyCode(code);
         $('syncChange').textContent = 'Change code'; $('syncOff').hidden = false;
       } else {
         const ip = await detectIP();
-        if (ip) { userIP = window.net || ip.key; $('ipDisplay').textContent = ip.ip; }
-        else { userIP = window.net || 'dev_' + CLIENT.replace(/[^A-Za-z0-9_]/g, ''); $('syncLabel').textContent = 'Could not detect your network:'; $('ipDisplay').textContent = 'use a code to sync devices'; }
+        if (ip) { userIP = ip.key; $('ipDisplay').textContent = ip.ip; }
+        else { userIP = 'dev_' + CLIENT.replace(/[^A-Za-z0-9_]/g, ''); $('syncLabel').textContent = 'Could not detect your network:'; $('ipDisplay').textContent = 'use a code to sync devices'; }
       }
       window.userIP = userIP;
       window.fileStorage.init(userIP);
@@ -212,7 +193,7 @@
       // live: fires on load and whenever any device on this network edits the note
       dbRef.on('value', snap => {
         const d = snap.val();
-        if (d && d.timestamp && Date.now() - d.timestamp > WEEK) { saveNote('').catch(() => {}); return; }
+        if (d && d.timestamp && Date.now() - d.timestamp > WEEK) { dbRef.remove(); return; }
         if (first) { first = false; setStatus('synced', 'Ready'); }
         const text = d ? (d.text || '') : '';
         const mine = d && d.by === TAB;
@@ -225,21 +206,14 @@
       }, e => { setStatus('error', 'Could not load'); notice('Could not load:', humanError(e)); });
     }
 
-    // the only way a note changes: through our server, which checks your token
-    async function saveNote(text) {
-      const t = await firebase.auth().currentUser.getIdToken();
-      const r = await fetch('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + t }, body: JSON.stringify({ scope: getCode() ? 'code' : 'net', text, by: TAB }) });
-      if (!r.ok) { let d = ''; try { d = (await r.json()).error; } catch (_) {} const e = new Error('Save failed (' + r.status + ')' + (d ? ': ' + d : '')); e.code = 'save/' + r.status; throw e; }
-    }
-
     function pulse() { const c = $('composer'); c.classList.remove('pulse'); void c.offsetWidth; c.classList.add('pulse'); }
     editor.addEventListener('input', () => {
       stats(); dirty = true; setStatus('saving', 'Saving…'); clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => dbRef && saveNote(editor.value)
+      saveTimer = setTimeout(() => dbRef && dbRef.set({ text: editor.value, timestamp: Date.now(), by: TAB })
         .then(() => { dirty = false; setStatus('synced', 'Saved'); }).catch(e => { setStatus('error', 'Save failed'); notice('Could not save:', humanError(e)); }), 350);
     });
     $('copyBtn').onclick = async () => { if (!editor.value) return; try { await navigator.clipboard.writeText(editor.value); showToast('Copied'); } catch { showToast('Copy failed'); } };
-    $('clearBtn').onclick = () => { if (editor.value && confirm('Clear this note?')) { editor.value = ''; stats(); dirty = false; dbRef && saveNote('').catch(() => {}); setStatus('synced', 'Cleared'); } };
+    $('clearBtn').onclick = () => { if (editor.value && confirm('Clear this note?')) { editor.value = ''; stats(); dirty = false; dbRef && dbRef.remove(); setStatus('synced', 'Cleared'); } };
     $('downloadBtn').onclick = () => { if (!editor.value) return; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([editor.value], { type: 'text/plain' })); a.download = 'quickshare-note.txt'; a.click(); };
 
     // files: attach button, drop anywhere, paste
